@@ -191,7 +191,9 @@ TODO.md                    pendientes
 
 ## Créditos
 
-Creado por [@YoshiBigSmoke](https://github.com/YoshiBigSmoke) junto con **Claude** (Anthropic), que diseñó y escribió el código, las pruebas y esta documentación. El diseño pasó por una revisión adversarial con GPT (OpenAI), que obligó a medir en lugar de suponer.
+Creado por [@YoshiBigSmoke](https://github.com/YoshiBigSmoke), que dirigió el proyecto: definió el objetivo, el alcance y las prioridades, moderó la revisión del diseño y aprobó cada etapa antes de publicarla.
+
+El código, las pruebas y la documentación los escribió **Claude** (Anthropic) bajo su supervisión. El diseño pasó por una revisión adversarial con GPT (OpenAI), moderada por él, que nos obligó a medir en lugar de suponer.
 
 ## Licencia
 

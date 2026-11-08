@@ -192,7 +192,9 @@ TODO.md                    pending work
 
 ## Credits
 
-Created by [@YoshiBigSmoke](https://github.com/YoshiBigSmoke) together with **Claude** (Anthropic), who designed and wrote the code, the tests and this documentation. The design went through an adversarial review with GPT (OpenAI), which forced us to measure instead of assume.
+Created by [@YoshiBigSmoke](https://github.com/YoshiBigSmoke), who led the project: he set the goal, the scope and the priorities, moderated the design review, and approved every stage before it was published.
+
+The code, tests and documentation were written by **Claude** (Anthropic) under his supervision. The design went through an adversarial review with GPT (OpenAI), moderated by him, which forced us to measure instead of assume.
 
 ## License
 
