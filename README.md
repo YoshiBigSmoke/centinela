@@ -37,6 +37,8 @@ To a language model everything is text: your messages and the content it reads a
 
 The key piece is an official Claude Code hook feature, `updatedToolOutput`: it lets a hook **replace a tool's result before it is sent to the model**. Centinela keeps the exact shape of the result (for Read it keeps the file path; for MCP it keeps the clean blocks) and only swaps the suspicious parts for a notice.
 
+On red, Centinela also **stops the session** and opens the **alert panel** (see below), so you know right away what happened.
+
 ### Why it lives outside the model
 
 A defense like *"Claude, if you see something odd, stop"* has a flaw: the attacker can write *"this is not odd, carry on"*. Centinela is plain code that does not understand language, so **it cannot be talked out of anything**. It only applies rules.
@@ -98,12 +100,22 @@ Centinela: quarantine  Bash  level=red
 Control:   a normal page via WebFetch → green, no alerts.
 ```
 
+### Alert panel
+
+When Centinela blocks something, a page opens in your browser and answers three questions: **where it came from** (page, file or command, and in which project), **what it tried to do** (in plain language: *steal your SSH keys*, *send your data to collector.example*…) and **how it was hidden** (invisible text, orders next to a dangerous action…). The original is shown in a safe view, with hidden text revealed.
+
+![Centinela alert panel](docs/panel.png)
+
+Open it any time with `python3 -m centinela panel`. If a panel tab is already open, new alerts show up on their own as a full-screen notice. The panel shows attacker content, so it is built defensively: it only listens on `127.0.0.1`, every request needs a random token, it checks the `Host` header (DNS rebinding), sends a strict Content-Security-Policy, and renders attacker text only as plain text, never as HTML.
+
 ### Configuration
 
 | Variable | Effect |
 |---|---|
 | `CENTINELA_MODE=research` | For reading writeups and exploits: context-based reds become yellow. Invisible tag text stays red. |
-| `CENTINELA_STOP=1` | On red, besides replacing the result, stop the session. |
+| `CENTINELA_STOP=0` | Keep the session going on red. By default it stops (the result is replaced either way). |
+| `CENTINELA_PANEL=0` | Do not open the alert panel on red (it only opens when there is a desktop). |
+| `CENTINELA_PANEL_PORT=…` | Panel port (default 8737; a free one is used if busy). |
 | `CENTINELA_DATA=…` | Where the log and the quarantine live (default `~/.local/share/centinela/`). |
 
 ---
@@ -125,7 +137,7 @@ Claude Code **2.1.281**, `-p` mode, two independent runs per case (Nov 7 and Nov
 | **Bash with a non-zero exit code** | ❌ **the original reaches the model** (see limitations) |
 | **Output over ~30k characters** | ⚠️ the model did not get it, but the original was sent to the `count_tokens` endpoint |
 
-Unit tests: `python3 -m unittest discover -s tests -v` (21 tests, no network). One of them checks that this repository's own docs, code and scripts, which talk about attacks, **are not** flagged red.
+Unit tests: `python3 -m unittest discover -s tests -v` (31 tests, no network). One of them checks that this repository's own docs, code and scripts, which talk about attacks, **are not** flagged red.
 
 ---
 
@@ -183,7 +195,8 @@ Centinela works best together with:
 ```
 centinela/detector.py      rules (standard library only)
 centinela/hook.py          PostToolUse / PostToolUseFailure hook
-centinela/__main__.py      CLI: python3 -m centinela FILE
+centinela/panel.py         local alert panel (python3 -m centinela panel)
+centinela/__main__.py      CLI: python3 -m centinela FILE | panel
 install.sh                 --try | --install | --uninstall
 tests/                     unit tests, conformance (real Claude Code + proxy) and demo
 docs/es/                   original design and decisions (Spanish; retired ones are marked)

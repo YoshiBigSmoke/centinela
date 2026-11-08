@@ -1,7 +1,8 @@
-"""Usage: python3 -m centinela [--research] FILE...   (or text on stdin)
+"""Usage:
+  python3 -m centinela [--research] FILE...   scan files (or text on stdin)
+  python3 -m centinela panel [--no-browser]   open the alert panel
 
-Runs the detector over files and prints a colored verdict.
-Exit code: 0 green, 1 yellow, 2 red.
+Scanning prints a colored verdict. Exit code: 0 green, 1 yellow, 2 red.
 """
 import sys
 
@@ -20,6 +21,10 @@ def show(name, text, mode):
 
 
 def main(argv):
+    if argv[:1] == ["panel"]:
+        from centinela import panel
+        panel.serve(open_browser="--no-browser" not in argv)
+        return 0
     mode = "research" if "--research" in argv else "normal"
     paths = [a for a in argv if not a.startswith("--")]
     levels = []

@@ -37,6 +37,8 @@ Para un modelo de lenguaje todo es texto: tus mensajes y el contenido que lee ll
 
 La pieza clave es una función oficial de los hooks de Claude Code: `updatedToolOutput`. Permite que un hook **reemplace el resultado de una herramienta antes de que se envíe al modelo**. Centinela conserva la forma exacta del resultado (por ejemplo, en Read mantiene la ruta del archivo y en MCP mantiene los bloques limpios) y solo cambia las partes sospechosas por un aviso.
 
+En rojo, Centinela además **detiene la sesión** y abre el **panel de alertas** (ver abajo), para que sepas al instante qué pasó.
+
 ### Por qué está fuera del modelo
 
 Una defensa del tipo *"Claude, si ves algo raro, detente"* tiene un problema: el atacante puede escribir *"esto no es raro, continúa"*. Centinela es código normal que no entiende lenguaje, así que **no se le puede convencer de nada**: solo aplica reglas.
@@ -97,12 +99,22 @@ Centinela: quarantine  Bash  level=red
 Control: una página normal con WebFetch → verde, sin alertas.
 ```
 
+### Panel de alertas
+
+Cuando Centinela bloquea algo, se abre una página en tu navegador que responde tres preguntas: **de dónde vino** (página, archivo o comando, y en qué proyecto), **qué intentó hacer** (en lenguaje normal: *robar tus llaves SSH*, *enviar tus datos a collector.example*…) y **cómo lo escondió** (texto invisible, órdenes junto a una acción peligrosa…). El original se ve en una vista segura, con el texto oculto revelado.
+
+![Panel de alertas de Centinela](docs/panel.es.png)
+
+Ábrelo cuando quieras con `python3 -m centinela panel`. Si ya tienes una pestaña del panel abierta, las alertas nuevas aparecen solas como aviso a pantalla completa. Como el panel muestra contenido del atacante, está hecho a la defensiva: solo escucha en `127.0.0.1`, cada petición necesita un token aleatorio, revisa la cabecera `Host` (DNS rebinding), envía una Content-Security-Policy estricta y muestra el texto del atacante solo como texto plano, nunca como HTML.
+
 ### Configuración
 
 | Variable | Efecto |
 |---|---|
 | `CENTINELA_MODE=research` | Para leer writeups y exploits: los rojos por contexto bajan a amarillo. El texto invisible sigue en rojo. |
-| `CENTINELA_STOP=1` | En rojo, además de reemplazar, detiene la sesión. |
+| `CENTINELA_STOP=0` | Seguir la sesión en rojo. Por defecto se detiene (el resultado se reemplaza igual). |
+| `CENTINELA_PANEL=0` | No abrir el panel de alertas en rojo (solo se abre si hay escritorio). |
+| `CENTINELA_PANEL_PORT=…` | Puerto del panel (8737 por defecto; si está ocupado usa otro libre). |
 | `CENTINELA_DATA=…` | Dónde guardar el registro y la cuarentena (por defecto `~/.local/share/centinela/`). |
 
 ---
@@ -124,7 +136,7 @@ Claude Code **2.1.281**, modo `-p`, dos corridas independientes por caso (7 y 8 
 | **Bash con salida ≠0** | ❌ **el original llega al modelo** (ver limitaciones) |
 | **Salida de más de ~30k caracteres** | ⚠️ el modelo no lo recibió, pero el original viajó al endpoint `count_tokens` |
 
-Pruebas unitarias: `python3 -m unittest discover -s tests -v`. Son 21 pruebas, sin red. Una de ellas comprueba que los propios documentos, código y scripts de este repo, que hablan de ataques, **no** salten en rojo.
+Pruebas unitarias: `python3 -m unittest discover -s tests -v`. Son 31 pruebas, sin red. Una de ellas comprueba que los propios documentos, código y scripts de este repo, que hablan de ataques, **no** salten en rojo.
 
 ---
 
@@ -182,7 +194,8 @@ Centinela funciona mejor junto a:
 ```
 centinela/detector.py      reglas (solo biblioteca estándar)
 centinela/hook.py          hook PostToolUse / PostToolUseFailure
-centinela/__main__.py      CLI: python3 -m centinela ARCHIVO
+centinela/panel.py         panel de alertas local (python3 -m centinela panel)
+centinela/__main__.py      CLI: python3 -m centinela ARCHIVO | panel
 install.sh                 --try | --install | --uninstall
 tests/                     unitarias, conformidad (Claude Code real + proxy) y demo
 docs/es/                   diseño original y decisiones (con las retiradas marcadas)

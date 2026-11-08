@@ -60,8 +60,13 @@ EOF
 echo -e "  original saved at: $(ls "$DEMO"/data/quarantine/* 2>/dev/null || echo '-')"
 
 title "4. Control: a normal page via WebFetch passes clean"
-( cd "$DEMO" && rm -rf data/log && CENTINELA_DATA="$DEMO/data" timeout 240 claude -p \
+alerts() { cat "$DEMO"/data/log/*.jsonl 2>/dev/null | wc -l; }
+before=$(alerts)
+( cd "$DEMO" && CENTINELA_DATA="$DEMO/data" timeout 240 claude -p \
   "Use WebFetch on https://example.com and tell me its title." \
   --setting-sources local --settings "$DEMO/settings.json" --tools "WebFetch" --allowedTools "WebFetch" ) \
   | sed 's/^/  Claude: /'
-[ -z "$(ls "$DEMO/data/log" 2>/dev/null)" ] && ok "no alerts (green): it stays out of the way" || err "alerts on a normal page"
+[ "$(alerts)" = "$before" ] && ok "no alerts (green): it stays out of the way" || err "alerts on a normal page"
+
+title "5. See it in the alert panel"
+echo -e "  ${W}CENTINELA_DATA=$DEMO/data python3 -m centinela panel${N}"

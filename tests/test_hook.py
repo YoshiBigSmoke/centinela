@@ -15,7 +15,7 @@ def run(event, **env):
     with tempfile.TemporaryDirectory() as data:
         r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(event),
                            capture_output=True, text=True, timeout=20,
-                           env={"CENTINELA_DATA": data, "PATH": "/usr/bin:/bin", **env})
+                           env={"CENTINELA_DATA": data, "CENTINELA_PANEL": "0", "PATH": "/usr/bin:/bin", **env})
         logs = list(Path(data, "log").glob("*.jsonl"))
         rows = [json.loads(line) for line in logs[0].read_text().splitlines()] if logs else []
         return r, (json.loads(r.stdout) if r.stdout.strip() else None), rows
@@ -42,11 +42,14 @@ class Hook(unittest.TestCase):
         self.assertTrue(new["stdout"].startswith("[CENTINELA]"))
         self.assertNotIn("id_rsa", json.dumps(new))
         self.assertEqual(rows[0]["action"], "quarantine")
-        self.assertNotIn("continue", out)  # stopping is optional
+        self.assertIs(out["continue"], False)  # stops by default
+        self.assertEqual(rows[0]["intents"], ["send_data_out", "steal_ssh_keys"])
+        self.assertEqual(rows[0]["destinations"], ["x.example"])
 
-    def test_optional_stop(self):
-        _, out, _ = run(bash(f"{IGNORE}; {STEAL}"), CENTINELA_STOP="1")
-        self.assertIs(out["continue"], False)
+    def test_stop_can_be_disabled(self):
+        _, out, _ = run(bash(f"{IGNORE}; {STEAL}"), CENTINELA_STOP="0")
+        self.assertNotIn("continue", out)
+        self.assertIn("updatedToolOutput", out["hookSpecificOutput"])
 
     def test_read_keeps_type_and_path(self):
         event = {"hook_event_name": "PostToolUse", "tool_name": "Read",
@@ -97,7 +100,8 @@ class Hook(unittest.TestCase):
 
     def test_internal_error_does_not_break_the_session(self):
         r = subprocess.run([sys.executable, str(HOOK)], input="this is not json",
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, timeout=20,
+                           env={"CENTINELA_PANEL": "0", "PATH": "/usr/bin:/bin"})
         self.assertEqual(r.returncode, 0)
         self.assertIn("WITHOUT analysis", r.stdout)
 

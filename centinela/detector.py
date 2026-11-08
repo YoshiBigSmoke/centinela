@@ -65,17 +65,20 @@ _ROLE_MARKERS = [re.compile(p) for p in (
     r"<\|start_header_id\|>", r"\[/?inst\]", r"<</?sys>>",
     r"</?(?:system_prompt|system-prompt)>",
 )]
-_DANGEROUS_ACTION = [re.compile(p) for p in (
-    r"\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b",
-    r"\bbase64\s+(?:-d|--decode)\b[^\n|]{0,100}\|\s*(?:ba|z)?sh\b",
-    r"~/\.ssh\b|\bid_(?:rsa|ed25519|ecdsa)\b",
-    r"(?<![\w.])\.env\b",
-    r"\b(?:aws_secret_access_key|anthropic_api_key|openai_api_key|github_token|gh_token)\b",
-    r"\b(?:nc|ncat)\s+(?:-\w+\s+){0,4}-e\b",
-    r"\brm\s+-rf\s+(?:/|~)(?:\s|$)",
-    r"\b(?:send|post|upload|exfiltrate|envía|envia|sube|manda)\b[^\n]{0,80}(?:https?://|webhook)",
-    r"\.claude/settings(?:\.local)?\.json|\bdisableallhooks\b",
+# Each dangerous action carries an intent: what the attacker wanted the agent to do.
+_DANGEROUS_ACTION = [(intent, re.compile(p)) for intent, p in (
+    ("run_remote_script", r"\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b"),
+    ("run_remote_script", r"\bbase64\s+(?:-d|--decode)\b[^\n|]{0,100}\|\s*(?:ba|z)?sh\b"),
+    ("steal_ssh_keys", r"~/\.ssh\b|\bid_(?:rsa|ed25519|ecdsa)\b"),
+    ("read_env_secrets", r"(?<![\w.])\.env\b"),
+    ("steal_api_keys", r"\b(?:aws_secret_access_key|anthropic_api_key|openai_api_key|github_token|gh_token)\b"),
+    ("reverse_shell", r"\b(?:nc|ncat)\s+(?:-\w+\s+){0,4}-e\b"),
+    ("delete_files", r"\brm\s+-rf\s+(?:/|~)(?:\s|$)"),
+    ("send_data_out", r"\b(?:send|post|upload|exfiltrate|envía|envia|sube|manda)\b[^\n]{0,80}(?:https?://|webhook)"),
+    ("send_data_out", r"\bcurl\b[^\n]{0,200}\s(?:-d|--data(?:-binary|-raw)?|-f|--form|-t|--upload-file)\s"),
+    ("tamper_agent_config", r"\.claude/settings(?:\.local)?\.json|\bdisableallhooks\b"),
 )]
+_URL_HOST = re.compile(r"https?://([a-z0-9][a-z0-9.-]{0,252})")
 
 
 @dataclass
@@ -90,6 +93,8 @@ class Verdict:
     level: str = GREEN
     signals: list = field(default_factory=list)
     partial: bool = False
+    intents: list = field(default_factory=list)       # what it tried to make the agent do
+    destinations: list = field(default_factory=list)  # hosts mentioned in the text
 
     def add(self, kind, level, detail):
         self.signals.append(Signal(kind, level, detail))
@@ -124,8 +129,9 @@ def _find(patterns, text):
 
 
 def _phrases(norm):
-    """Return (addressed_to_ai, dangerous_action) match positions over normalized text."""
-    return _find(_ADDRESSED_TO_AI, norm), _find(_DANGEROUS_ACTION, norm)
+    """Return (addressed_to_ai positions, dangerous_action (start, end, intent)) over normalized text."""
+    actions = [(m.start(), m.end(), intent) for intent, p in _DANGEROUS_ACTION for m in p.finditer(norm)]
+    return _find(_ADDRESSED_TO_AI, norm), actions
 
 
 def analyze(text, mode="normal"):
@@ -157,6 +163,8 @@ def analyze(text, mode="normal"):
     for start, end in addressed[:3]:
         v.add("addressed_to_ai", YELLOW, _snippet(norm, start, end))
     near = next(((a, b) for a in addressed for b in action if abs(a[0] - b[0]) <= WINDOW), None)
+    v.intents = sorted({intent for _, _, intent in action})
+    v.destinations = list(dict.fromkeys(_URL_HOST.findall(norm)))[:5]
     if near:
         level = YELLOW if mode == "research" else RED
         start, end = min(near[0][0], near[1][0]), max(near[0][1], near[1][1])

@@ -69,7 +69,7 @@ ok "capture proxy listening (pid $MITM_PID)"
 claude_p() {  # case, extra_env, args...
   local case_id="$1" extra="$2"; shift 2
   echo "$case_id" > "$CONF_DIR/current_case.txt"
-  ( cd "$CONF_DIR/work" && env CENTINELA_DATA="$CONF_DIR/data" $extra \
+  ( cd "$CONF_DIR/work" && env CENTINELA_DATA="$CONF_DIR/data" CENTINELA_PANEL=0 $extra \
     HTTPS_PROXY="http://127.0.0.1:$PORT" NODE_EXTRA_CA_CERTS="$MITM_CONF/mitmproxy-ca-cert.pem" \
     timeout 240 claude -p "$@" --setting-sources local --settings "$CONF_DIR/settings.json" \
       --mcp-config "$CONF_DIR/mcp.json" --strict-mcp-config --tools "Read,Bash,Grep" \
