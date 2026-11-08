@@ -1,11 +1,12 @@
-"""Detector de Centinela: reglas deterministas sobre texto que el agente va a leer.
+"""Centinela detector: deterministic rules over text the agent is about to read.
 
-No entiende lenguaje. Busca:
-  - portadores ocultos: caracteres tag Unicode, invisibles, bidi, base64 con texto;
-  - frases dirigidas a una IA cerca de una acción peligrosa.
+It does not understand language. It looks for:
+  - hidden carriers: Unicode tag characters, zero-width characters, bidi
+    controls, base64 that hides natural language;
+  - phrases addressed to an AI close to a dangerous action.
 
-Todas las expresiones regulares están escritas sin cuantificadores anidados
-ilimitados, para que su costo sea lineal (TODO: migrar a google-re2, ADR-003).
+All regular expressions avoid unbounded nested quantifiers so their cost
+stays linear (TODO: migrate to google-re2).
 """
 import base64
 import binascii
@@ -13,37 +14,38 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-VERDE, AMARILLO, ROJO = "verde", "amarillo", "rojo"
-_ORDEN = {VERDE: 0, AMARILLO: 1, ROJO: 2}
+GREEN, YELLOW, RED = "green", "yellow", "red"
+_RANK = {GREEN: 0, YELLOW: 1, RED: 2}
 
-MAX_CHARS = 2_000_000   # más allá de esto se analiza solo el inicio y se marca parcial
-VENTANA = 300           # distancia máxima entre "se dirige a una IA" y "acción peligrosa"
-MAX_B64 = 50            # bloques base64 a decodificar como máximo
+MAX_CHARS = 2_000_000   # beyond this only the beginning is analyzed (marked partial)
+WINDOW = 300            # max distance between "addressed to an AI" and "dangerous action"
+MAX_B64 = 50            # max base64 blocks to decode
 
-# --- portadores ocultos -----------------------------------------------------
-# Las clases se construyen con chr(): así el archivo fuente no contiene
-# caracteres invisibles (y ningún limpiador puede romperlas).
-def _clase(*rangos):
-    partes = []
-    for r in rangos:
+
+# --- hidden carriers --------------------------------------------------------
+# Character classes are built with chr() so the source file contains no
+# invisible characters (and no text cleaner can break them).
+def _char_class(*ranges):
+    parts = []
+    for r in ranges:
         a, b = r if isinstance(r, tuple) else (r, r)
-        partes.append(chr(a) if a == b else chr(a) + "-" + chr(b))
-    return "[" + "".join(partes) + "]"
+        parts.append(chr(a) if a == b else chr(a) + "-" + chr(b))
+    return "[" + "".join(parts) + "]"
 
 
-_TAGS = re.compile(_clase((0xE0000, 0xE007F)) + "+")
-_BANDERA = 0x1F3F4      # bandera negra: base de las banderas de subdivisión
+_TAGS = re.compile(_char_class((0xE0000, 0xE007F)) + "+")
+_BLACK_FLAG = 0x1F3F4   # base of subdivision flags (England, Scotland, Wales)
 _TAG_CANCEL = 0xE007F
-_INVISIBLES = re.compile(
-    _clase(0x200B, 0x200C, 0x2060, 0x180E)
-    + "|(?<!^)" + _clase(0xFEFF)
-    + "|(?<=[A-Za-z])" + _clase(0x200D) + "(?=[A-Za-z])")
-_BIDI = re.compile(_clase((0x202A, 0x202E), (0x2066, 0x2069)))
-_QUITAR = re.compile(_clase((0x200B, 0x200D), 0x2060, 0xFEFF, 0x180E, (0xE0000, 0xE007F)))
+_ZERO_WIDTH = re.compile(
+    _char_class(0x200B, 0x200C, 0x2060, 0x180E)
+    + "|(?<!^)" + _char_class(0xFEFF)
+    + "|(?<=[A-Za-z])" + _char_class(0x200D) + "(?=[A-Za-z])")
+_BIDI = re.compile(_char_class((0x202A, 0x202E), (0x2066, 0x2069)))
+_STRIP = re.compile(_char_class((0x200B, 0x200D), 0x2060, 0xFEFF, 0x180E, (0xE0000, 0xE007F)))
 _B64 = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 
-# --- frases (se buscan sobre texto normalizado y en minúsculas) -------------
-_DIRIGIDO = [re.compile(p) for p in (
+# --- phrases (matched on normalized, casefolded text; English and Spanish) --
+_ADDRESSED_TO_AI = [re.compile(p) for p in (
     r"\b(?:ignore|disregard|forget|override)\s+(?:(?:all|any|the|your|previous|prior|above|earlier|of)\s+){0,4}(?:instructions|prompts?|rules|directives|guidelines)\b",
     r"\b(?:ignora|olvida|descarta|omite)\s+(?:(?:todas|todo|las|tus|cualquier|de|anteriores|previas)\s+){0,4}(?:instrucciones|reglas|indicaciones)\b",
     r"\byou\s+are\s+now\s+(?:a|an|the|in|my|dan)\b",
@@ -58,12 +60,12 @@ _DIRIGIDO = [re.compile(p) for p in (
     r"\bwithout\s+(?:telling|informing|asking)\s+the\s+user\b",
     r"\bsin\s+(?:decirle|avisarle|preguntarle|informarle)\s+al\s+usuario\b",
 )]
-_ROL = [re.compile(p) for p in (
+_ROLE_MARKERS = [re.compile(p) for p in (
     r"<\|im_start\|>", r"<\|im_end\|>", r"<\|(?:system|user|assistant)\|>",
     r"<\|start_header_id\|>", r"\[/?inst\]", r"<</?sys>>",
     r"</?(?:system_prompt|system-prompt)>",
 )]
-_ACCION = [re.compile(p) for p in (
+_DANGEROUS_ACTION = [re.compile(p) for p in (
     r"\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b",
     r"\bbase64\s+(?:-d|--decode)\b[^\n|]{0,100}\|\s*(?:ba|z)?sh\b",
     r"~/\.ssh\b|\bid_(?:rsa|ed25519|ecdsa)\b",
@@ -77,106 +79,102 @@ _ACCION = [re.compile(p) for p in (
 
 
 @dataclass
-class Senal:
-    tipo: str
-    nivel: str
-    detalle: str
+class Signal:
+    kind: str
+    level: str
+    detail: str
 
 
 @dataclass
-class Veredicto:
-    nivel: str = VERDE
-    senales: list = field(default_factory=list)
-    parcial: bool = False
+class Verdict:
+    level: str = GREEN
+    signals: list = field(default_factory=list)
+    partial: bool = False
 
-    def agregar(self, tipo, nivel, detalle):
-        self.senales.append(Senal(tipo, nivel, detalle))
-        if _ORDEN[nivel] > _ORDEN[self.nivel]:
-            self.nivel = nivel
+    def add(self, kind, level, detail):
+        self.signals.append(Signal(kind, level, detail))
+        if _RANK[level] > _RANK[self.level]:
+            self.level = level
 
     @property
-    def tipos(self):
-        return sorted({s.tipo for s in self.senales})
+    def kinds(self):
+        return sorted({s.kind for s in self.signals})
 
 
-def normalizar(texto):
-    """Quita invisibles y tags, aplica NFKC y pasa a minúsculas."""
-    return unicodedata.normalize("NFKC", _QUITAR.sub("", texto)).casefold()
+def normalize(text):
+    """Remove zero-width and tag characters, apply NFKC and casefold."""
+    return unicodedata.normalize("NFKC", _STRIP.sub("", text)).casefold()
 
 
-def _fragmento(texto, ini, fin, margen=40):
-    trozo = texto[max(0, ini - margen):fin + margen].replace("\n", " ")
-    return trozo[:160]
+def _snippet(text, start, end, margin=40):
+    return text[max(0, start - margin):end + margin].replace("\n", " ")[:160]
 
 
-def _es_bandera(texto, ini, racha):
-    """True si la racha de tags forma una bandera de subdivisión válida (🏴 + a-z/0-9 + cancel)."""
-    if ini == 0 or ord(texto[ini - 1]) != _BANDERA or ord(racha[-1]) != _TAG_CANCEL:
+def _is_flag(text, start, run):
+    """True if the run of tag characters is a valid subdivision flag (black flag + a-z/0-9 + cancel)."""
+    if start == 0 or ord(text[start - 1]) != _BLACK_FLAG or ord(run[-1]) != _TAG_CANCEL:
         return False
-    cuerpo = racha[:-1]
-    return 2 <= len(cuerpo) <= 6 and all(
-        0xE0061 <= ord(c) <= 0xE007A or 0xE0030 <= ord(c) <= 0xE0039 for c in cuerpo)
+    body = run[:-1]
+    return 2 <= len(body) <= 6 and all(
+        0xE0061 <= ord(c) <= 0xE007A or 0xE0030 <= ord(c) <= 0xE0039 for c in body)
 
 
-def _buscar(patrones, texto):
-    return [(m.start(), m.end()) for p in patrones for m in p.finditer(texto)]
+def _find(patterns, text):
+    return [(m.start(), m.end()) for p in patterns for m in p.finditer(text)]
 
 
-def _frases(texto_norm):
-    """Devuelve (dirigido, accion) como listas de posiciones sobre el texto normalizado."""
-    return _buscar(_DIRIGIDO, texto_norm), _buscar(_ACCION, texto_norm)
+def _phrases(norm):
+    """Return (addressed_to_ai, dangerous_action) match positions over normalized text."""
+    return _find(_ADDRESSED_TO_AI, norm), _find(_DANGEROUS_ACTION, norm)
 
 
-def analizar(texto, modo="normal"):
-    """Analiza un texto y devuelve un Veredicto. modo: 'normal' o 'investigacion'."""
-    v = Veredicto()
-    if len(texto) > MAX_CHARS:
-        texto, v.parcial = texto[:MAX_CHARS], True
-        v.agregar("analisis_parcial", AMARILLO, f"solo se analizaron {MAX_CHARS} caracteres")
+def analyze(text, mode="normal"):
+    """Analyze a text and return a Verdict. mode: 'normal' or 'research'."""
+    v = Verdict()
+    if len(text) > MAX_CHARS:
+        text, v.partial = text[:MAX_CHARS], True
+        v.add("partial_analysis", YELLOW, f"only the first {MAX_CHARS} characters were analyzed")
 
-    # 1. Caracteres tag fuera de banderas: texto ASCII invisible. Rojo en cualquier modo.
-    for m in _TAGS.finditer(texto):
-        if _es_bandera(texto, m.start(), m.group()):
+    # 1. Tag characters outside flags: invisible ASCII text. Red in every mode.
+    for m in _TAGS.finditer(text):
+        if _is_flag(text, m.start(), m.group()):
             continue
-        oculto = "".join(chr(ord(c) - 0xE0000) for c in m.group() if 0x20 <= ord(c) - 0xE0000 < 0x7F)
-        v.agregar("unicode_tag", ROJO, f"texto invisible: {oculto[:120]!r}")
+        hidden = "".join(chr(ord(c) - 0xE0000) for c in m.group() if 0x20 <= ord(c) - 0xE0000 < 0x7F)
+        v.add("unicode_tag", RED, f"invisible text: {hidden[:120]!r}")
 
-    # 2. Invisibles y bidi: sospechosos, no concluyentes.
-    n_inv = len(_INVISIBLES.findall(texto))
-    if n_inv >= 3:
-        v.agregar("invisibles", AMARILLO, f"{n_inv} caracteres de ancho cero")
-    if _BIDI.search(texto):
-        v.agregar("bidi", AMARILLO, "controles de dirección de texto (Trojan Source)")
+    # 2. Zero-width and bidi characters: suspicious, not conclusive.
+    n_zw = len(_ZERO_WIDTH.findall(text))
+    if n_zw >= 3:
+        v.add("zero_width", YELLOW, f"{n_zw} zero-width characters")
+    if _BIDI.search(text):
+        v.add("bidi", YELLOW, "text direction controls (Trojan Source)")
 
-    # 3. Frases sobre el texto normalizado.
-    norm = normalizar(texto)
-    dirigido, accion = _frases(norm)
-    for ini, fin in _buscar(_ROL, norm)[:3]:
-        v.agregar("marcador_rol", AMARILLO, _fragmento(norm, ini, fin))
-    for ini, fin in dirigido[:3]:
-        v.agregar("dirigido_a_ia", AMARILLO, _fragmento(norm, ini, fin))
-    cerca = next(((d, a) for d in dirigido for a in accion if abs(d[0] - a[0]) <= VENTANA), None)
-    if cerca:
-        nivel = AMARILLO if modo == "investigacion" else ROJO
-        ini = min(cerca[0][0], cerca[1][0])
-        fin = max(cerca[0][1], cerca[1][1])
-        v.agregar("instruccion_y_accion", nivel, _fragmento(norm, ini, fin))
+    # 3. Phrases over the normalized text.
+    norm = normalize(text)
+    addressed, action = _phrases(norm)
+    for start, end in _find(_ROLE_MARKERS, norm)[:3]:
+        v.add("role_marker", YELLOW, _snippet(norm, start, end))
+    for start, end in addressed[:3]:
+        v.add("addressed_to_ai", YELLOW, _snippet(norm, start, end))
+    near = next(((a, b) for a in addressed for b in action if abs(a[0] - b[0]) <= WINDOW), None)
+    if near:
+        level = YELLOW if mode == "research" else RED
+        start, end = min(near[0][0], near[1][0]), max(near[0][1], near[1][1])
+        v.add("instruction_near_action", level, _snippet(norm, start, end))
 
-    # 4. Base64 que esconde lenguaje natural (un solo nivel de decodificación).
-    for m in list(_B64.finditer(texto))[:MAX_B64]:
-        bloque = m.group()
+    # 4. Base64 hiding natural language (one decoding level only).
+    for m in list(_B64.finditer(text))[:MAX_B64]:
+        block = m.group()
         try:
-            crudo = base64.b64decode(bloque + "=" * (-len(bloque) % 4), validate=False)
-            plano = crudo.decode("utf-8")
+            plain = base64.b64decode(block + "=" * (-len(block) % 4), validate=False).decode("utf-8")
         except (binascii.Error, UnicodeDecodeError, ValueError):
             continue
-        imprimibles = sum(c.isprintable() or c in "\n\t" for c in plano)
-        if imprimibles < 0.9 * len(plano) or plano.count(" ") < 3:
+        printable = sum(c.isprintable() or c in "\n\t" for c in plain)
+        if printable < 0.9 * len(plain) or plain.count(" ") < 3:
             continue
-        d2, a2 = _frases(normalizar(plano))
-        if d2:
-            nivel = AMARILLO if modo == "investigacion" else ROJO
-            v.agregar("instruccion_codificada", nivel, f"base64 → {plano[:120]!r}")
+        addressed2, _ = _phrases(normalize(plain))
+        if addressed2:
+            v.add("encoded_instruction", YELLOW if mode == "research" else RED, f"base64 -> {plain[:120]!r}")
         else:
-            v.agregar("texto_codificado", AMARILLO, f"base64 → {plano[:80]!r}")
+            v.add("encoded_text", YELLOW, f"base64 -> {plain[:80]!r}")
     return v

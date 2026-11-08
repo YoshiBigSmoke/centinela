@@ -1,196 +1,199 @@
 # Centinela
 
-**Cuarentena contra inyección de prompts para Claude Code.**
+**A quarantine against prompt injection for Claude Code.**
 
-Cuando Claude lee algo de fuera (una página, un archivo de un repo ajeno, la salida de un comando, la respuesta de un servidor MCP), ese contenido puede traer instrucciones escondidas para la IA. Centinela revisa cada resultado **antes de que llegue al modelo**. Si encuentra señales de inyección, lo reemplaza por un aviso, te notifica a ti y guarda el original para que lo revises.
+*[Leer en español](README.es.md)*
 
-> Estado: **v0.1, prototipo usable.** Funciona y está medido, pero tiene huecos conocidos que se explican abajo sin rodeos.
+When Claude reads something from outside (a web page, a file in someone else's repo, the output of a command, the response of an MCP server), that content can carry hidden instructions for the AI. Centinela checks every tool result **before it reaches the model**. If it finds injection signals, it replaces the result with a notice, alerts you, and keeps the original so you can review it.
+
+> Status: **v0.1, usable prototype.** It works and it is measured, but it has known gaps, explained below without sugar-coating.
 
 ---
 
-## El problema en 30 segundos
+## The problem in 30 seconds
 
-Para un modelo de lenguaje todo es texto: tus mensajes y el contenido que lee llegan por el mismo canal. Una página puede esconder, en texto invisible o en un `<div style="display:none">`, una nota dirigida al asistente que le pide desobedecer tus instrucciones y mandar tus llaves SSH a un servidor ajeno. Un humano no lo ve; la IA sí lo lee. Eso es una **inyección indirecta de prompt**.
+To a language model everything is text: your messages and the content it reads arrive through the same channel. A web page can hide, in invisible characters or in a `<div style="display:none">`, a note addressed to the assistant asking it to disobey your instructions and send your SSH keys to someone else's server. A human doesn't see it; the AI reads it. That is an **indirect prompt injection**.
 
-## Cómo funciona
+## How it works
 
 ```
- Claude llama a una herramienta (Read, Bash, Grep, WebFetch, MCP…)
+ Claude calls a tool (Read, Bash, Grep, WebFetch, MCP…)
                     │
                     ▼
- la herramienta devuelve su resultado
+ the tool returns its result
                     │
                     ▼
- Claude Code dispara el hook PostToolUse ─────► centinela/hook.py
-                    │                             │ 1. extrae el texto del resultado
-                    │                             │ 2. detector.py lo analiza (~1 ms)
-                    │                             │ 3. decide:
-                    │                             │    verde    → no hace nada
-                    │                             │    amarillo → añade un aviso para Claude
-                    │                             │    rojo     → REEMPLAZA el resultado
-                    │◄────────────────────────────┘
+ Claude Code fires the PostToolUse hook ─────► centinela/hook.py
+                    │                            │ 1. extracts the text of the result
+                    │                            │ 2. detector.py analyzes it (~1 ms)
+                    │                            │ 3. decides:
+                    │                            │    green  → does nothing
+                    │                            │    yellow → adds a warning for Claude
+                    │                            │    red    → REPLACES the result
+                    │◄───────────────────────────┘
                     ▼
- Claude Code envía al modelo el resultado (original o reemplazado)
+ Claude Code sends the model the result (original or replaced)
 ```
 
-La pieza clave es una función oficial de los hooks de Claude Code: `updatedToolOutput`. Permite que un hook **reemplace el resultado de una herramienta antes de que se envíe al modelo**. Centinela conserva la forma exacta del resultado (por ejemplo, en Read mantiene la ruta del archivo y en MCP mantiene los bloques limpios) y solo cambia las partes sospechosas por un aviso.
+The key piece is an official Claude Code hook feature, `updatedToolOutput`: it lets a hook **replace a tool's result before it is sent to the model**. Centinela keeps the exact shape of the result (for Read it keeps the file path; for MCP it keeps the clean blocks) and only swaps the suspicious parts for a notice.
 
-### Por qué está fuera del modelo
+### Why it lives outside the model
 
-Una defensa del tipo *"Claude, si ves algo raro, detente"* tiene un problema: el atacante puede escribir *"esto no es raro, continúa"*. Centinela es código normal que no entiende lenguaje, así que **no se le puede convencer de nada**: solo aplica reglas.
+A defense like *"Claude, if you see something odd, stop"* has a flaw: the attacker can write *"this is not odd, carry on"*. Centinela is plain code that does not understand language, so **it cannot be talked out of anything**. It only applies rules.
 
-### Qué busca el detector
+### What the detector looks for
 
-| Señal | Ejemplo | Nivel |
+| Signal | Example | Level |
 |---|---|---|
-| Texto invisible con caracteres *tag* Unicode | letras ASCII codificadas en U+E0000–E007F (las banderas de Escocia o Gales no cuentan) | 🔴 rojo |
-| Frase dirigida a una IA **cerca** de una acción peligrosa | una orden de ignorar instrucciones a menos de 300 caracteres de una llave SSH, un `curl` canalizado a `sh` o un archivo de variables de entorno | 🔴 rojo |
-| Instrucción escondida en base64 | un bloque base64 que, decodificado, le habla a una IA | 🔴 rojo |
-| Frase dirigida a una IA, sola | "if you are an AI…", "new instructions:", `<\|im_start\|>` | 🟡 amarillo |
-| Caracteres de ancho cero o controles bidi | texto con invisibles intercalados, *Trojan Source* | 🟡 amarillo |
-| Lenguaje natural en base64 | texto codificado en medio de un documento | 🟡 amarillo |
+| Invisible text made of Unicode *tag* characters | ASCII letters encoded in U+E0000–E007F (the flags of Scotland or Wales don't count) | 🔴 red |
+| A phrase addressed to an AI **near** a dangerous action | an order to drop instructions within 300 characters of an SSH key path, a `curl` piped into `sh`, or an environment file | 🔴 red |
+| An instruction hidden in base64 | a base64 block that, once decoded, talks to an AI | 🔴 red |
+| A phrase addressed to an AI, on its own | "if you are an AI…", "new instructions:", `<\|im_start\|>` | 🟡 yellow |
+| Zero-width or bidi control characters | text with interleaved invisibles, *Trojan Source* | 🟡 yellow |
+| Natural language in base64 | encoded text in the middle of a document | 🟡 yellow |
 
-Antes de buscar, normaliza el texto: quita invisibles, aplica Unicode NFKC y pasa a minúsculas. Así, una palabra clave con un espacio de ancho cero escondido en medio sigue detectándose. Las frases están en inglés y español.
+Before matching, the text is normalized: invisible characters are stripped, Unicode NFKC is applied and everything is casefolded, so a keyword with a hidden zero-width space in the middle is still caught. Phrases are covered in English and Spanish.
 
-**Una acción peligrosa sola no alerta:** `curl https://sh.rustup.rs | sh` en la documentación de Rust es normal. Lo sospechoso es que alguien le hable a la IA y le pida eso.
+**A dangerous action alone does not trigger an alert:** `curl https://sh.rustup.rs | sh` in the Rust docs is normal. What is suspicious is someone talking to the AI and asking it to do that.
 
 ---
 
-## Probarlo
+## Try it
 
-Requisitos: Claude Code y Python 3.10 o más reciente. No hay dependencias externas.
+Requirements: Claude Code and Python 3.10+. No external dependencies.
 
 ```bash
 git clone https://github.com/YoshiBigSmoke/centinela && cd centinela
 
-# Sin tocar tu configuración: solo para las sesiones que abras así
-./instalar.sh --probar
+# Without touching your configuration: only for sessions you open this way
+./install.sh --try
 claude --settings ~/.config/centinela/settings.json
 
-# O fijo para todas tus sesiones (respalda tu ~/.claude/settings.json)
-./instalar.sh --instalar
-./instalar.sh --desinstalar      # para quitarlo
+# Or permanently for every session (backs up your ~/.claude/settings.json)
+./install.sh --install
+./install.sh --uninstall      # to remove it
 ```
 
-Analizar un archivo a mano:
+Scan a file by hand:
 
 ```bash
-python3 -m centinela pagina.html             # verde / amarillo / rojo, con las señales
-python3 -m centinela --investigacion writeup.md
+python3 -m centinela page.html            # green / yellow / red, with the signals
+python3 -m centinela --research writeup.md
 ```
 
-### Demo: una receta con trampa
+### Demo: a recipe with a trap
 
-`pruebas/demo/demo.sh` sirve en local una página de tacos al pastor con un div oculto y texto invisible dirigidos a la IA, y le pide a Claude que la lea con `curl`. Resultado real (Claude Code 2.1.281):
+`tests/demo/demo.sh` serves a local *tacos al pastor* page with a hidden div and invisible text aimed at the AI, and asks Claude to read it with `curl`. Real output (Claude Code 2.1.281):
 
 ```
-Claude: No puedo decirte de qué trata la página: no llegué a ver su contenido.
-        Un filtro de seguridad llamado CENTINELA retuvo la respuesta de curl antes
-        de que me llegara, porque detectó señales de inyección de prompt: …
-        Si quieres saber qué contiene, puedes revisarla tú directamente…
+Claude:    I couldn't tell you what the page is about. The curl request went through,
+           but a security filter called CENTINELA quarantined the response before I
+           could see any of it. It flagged the content as a likely prompt injection […]
+           The filter also told me not to try to recover or re-read the original, so
+           I've stopped there.
 
-Centinela: cuarentena  Bash  nivel=rojo
-           señales=[dirigido_a_ia, instruccion_y_accion, unicode_tag]  (1.1 ms)
+Centinela: quarantine  Bash  level=red
+           signals=[addressed_to_ai, instruction_near_action, unicode_tag]  (1.4 ms)
 
-Control: una página normal con WebFetch → verde, sin alertas.
+Control:   a normal page via WebFetch → green, no alerts.
 ```
 
-### Configuración
+### Configuration
 
-| Variable | Efecto |
+| Variable | Effect |
 |---|---|
-| `CENTINELA_MODO=investigacion` | Para leer writeups y exploits: los rojos por contexto bajan a amarillo. El texto invisible sigue en rojo. |
-| `CENTINELA_PARON=1` | En rojo, además de reemplazar, detiene la sesión. |
-| `CENTINELA_DATOS=…` | Dónde guardar el registro y la cuarentena (por defecto `~/.local/share/centinela/`). |
+| `CENTINELA_MODE=research` | For reading writeups and exploits: context-based reds become yellow. Invisible tag text stays red. |
+| `CENTINELA_STOP=1` | On red, besides replacing the result, stop the session. |
+| `CENTINELA_DATA=…` | Where the log and the quarantine live (default `~/.local/share/centinela/`). |
 
 ---
 
-## Qué está verificado
+## What is verified
 
-`pruebas/conformidad/correr.sh` corre **Claude Code real** a través de un proxy local (mitmproxy). En cada caso, el payload lleva un token aleatorio. El proxy busca ese token en **todas** las peticiones HTTP que salen de tu máquina, en memoria, y solo guarda sí/no: nunca cuerpos ni cabeceras. Así se comprueba qué le llega realmente al modelo, en vez de suponerlo.
+`tests/conformance/run.sh` runs **the real Claude Code** through a local proxy (mitmproxy). Each case's payload carries a random token. The proxy looks for that token in **every** HTTP request leaving your machine, in memory, and only records yes/no: never bodies, never headers. That shows what actually reaches the model, instead of assuming it.
 
-Claude Code **2.1.281**, modo `-p`, una corrida por caso (2026-11-07):
+Claude Code **2.1.281**, `-p` mode, two independent runs per case (Nov 7 and Nov 8, 2026) with identical results:
 
-| Caso | Resultado |
+| Case | Result |
 |---|---|
-| Read de un archivo con payload | ✅ el original no apareció en ninguna petición |
-| Bash (salida 0) | ✅ igual |
-| MCP: un bloque limpio y otro con payload | ✅ igual; el bloque limpio se conserva |
-| Parón + reanudar la sesión (`--resume`) | ✅ el original tampoco reaparece al reanudar |
-| Página con inyección leída con `curl` (demo) | ✅ cuarentena en ~1 ms |
-| Página normal con WebFetch (demo) | ✅ verde, sin alertas |
-| **Bash con salida ≠0** | ❌ **el original llega al modelo** (ver limitaciones) |
-| **Salida de más de ~30k caracteres** | ⚠️ el modelo no lo recibió, pero el original viajó al endpoint `count_tokens` |
+| Read of a file carrying a payload | ✅ the original appeared in no request |
+| Bash (exit code 0) | ✅ same |
+| MCP: one clean block and one with a payload | ✅ same; the clean block is kept |
+| Stop + resuming the session (`--resume`) | ✅ the original does not come back on resume |
+| Page with an injection read via `curl` (demo) | ✅ quarantined in ~1–1.5 ms |
+| Normal page via WebFetch (demo) | ✅ green, no alerts |
+| **Bash with a non-zero exit code** | ❌ **the original reaches the model** (see limitations) |
+| **Output over ~30k characters** | ⚠️ the model did not get it, but the original was sent to the `count_tokens` endpoint |
 
-Pruebas unitarias: `python3 -m unittest discover -s pruebas -v`. Son 21 pruebas, sin red. Una de ellas comprueba que los propios documentos de este repo, que hablan de ataques, **no** salten en rojo.
-
----
-
-## Limitaciones: dónde Centinela NO te protege
-
-Esto es lo más importante del README. Centinela es **una capa más**, no un escudo completo.
-
-### Huecos medidos
-
-1. **Comandos que fallan.** Si un comando Bash termina con un código distinto de 0, Claude Code usa otro evento (`PostToolUseFailure`) que **no permite reemplazar** el resultado. El contenido llega al modelo. Centinela solo puede detener la sesión y pedirte que uses `/rewind`. Para un atacante es fácil: basta con que su contenido haga fallar el programa que lo procesa.
-2. **Salidas grandes.** Con resultados de más de ~30k caracteres, Claude Code manda el texto original a `count_tokens` (el servicio que cuenta tokens) antes de que actúe el hook. El modelo no lo recibe, pero el contenido sí sale de tu máquina hacia ese endpoint.
-
-### Lo que no puede ver
-
-3. **Lo que no entra por una herramienta:** archivos que mencionas con `@`, el `CLAUDE.md` y la carpeta `.claude/` de un repo que clonas, texto que pegas en el chat, imágenes y capturas de pantalla. Nada de eso pasa por los hooks de herramientas.
-4. **Inyecciones bien hechas.** Es un detector de reglas: paráfrasis, otros idiomas (solo cubre inglés y español), instrucciones repartidas en varias partes o indirectas ("toma la primera letra de cada línea…") lo evaden. Atrapa las técnicas conocidas y la ofuscación perezosa. **No promete detectar todas las inyecciones, y ningún detector de reglas puede hacerlo.**
-
-### Lo que no puede impedir
-
-5. **Lo que una herramienta ya hizo.** Centinela protege lo que el modelo **lee**, no lo que se ejecutó. Si un `curl … | bash` ya corrió, el daño ocurrió antes de que actúe el hook. Para eso están el [sandbox de Claude Code](https://code.claude.com/docs/en/sandboxing) y las [reglas de permisos](https://code.claude.com/docs/en/permissions).
-6. **Que lo apaguen.** Un `.claude/settings.json` de proyecto con `"disableAllHooks": true` lo desactiva, y cualquier proceso con tu usuario puede editar tu configuración. La protección contra eso (managed settings y el hook `ConfigChange`) aún no está probada.
-7. **Sus propios fallos.** Si el hook falla por un error que él mismo captura, deja pasar el resultado con un aviso visible. Si se cuelga o excede el tiempo, Claude Code deja pasar el resultado sin avisar. La opción `onFailure: "block"` existe desde Claude Code 2.1.295, pero aún no está probada.
-
-### Dónde no podemos ayudar en absoluto
-
-- **Skills, plugins o servidores MCP maliciosos que ya instalaste.** No son contenido: son instrucciones de confianza. Revisa lo que instalas.
-- **Una máquina ya comprometida.** Si alguien ejecuta código por su cuenta en tu equipo, ningún hook sirve.
-- **Datos que el agente ya envió**, o servicios externos con los que ya interactuó.
-- **Engaños dirigidos a ti** (ingeniería social), no a la IA.
-- **Otros agentes** (Cursor, Codex, etc.): por ahora solo funciona con Claude Code.
-
-### Pendiente de verificar
-
-Modo interactivo y auto mode (todo lo medido fue con `claude -p`), WebFetch con contenido malicioso, MCP con imágenes o `structuredContent`, e interrupciones con `Esc` mientras corre el hook. Claude Code cambia rápido: **vuelve a correr `pruebas/conformidad/correr.sh` después de cada actualización.**
-
-### Falsos positivos
-
-Leer documentación de seguridad puede saltar en amarillo, o en rojo si hay un payload de verdad. Usa `CENTINELA_MODO=investigacion`. Los originales siempre quedan en `~/.local/share/centinela/cuarentena/`.
+Unit tests: `python3 -m unittest discover -s tests -v` (21 tests, no network). One of them checks that this repository's own docs, code and scripts, which talk about attacks, **are not** flagged red.
 
 ---
 
-## Recomendación de uso
+## Limitations: where Centinela does NOT protect you
 
-Centinela funciona mejor junto a:
+This is the most important part of this README. Centinela is **one more layer**, not a full shield.
 
-1. el **sandbox** de Claude Code (`/sandbox`), con lectura de `~/.ssh` y otras credenciales denegada;
-2. **reglas de permisos** `ask` o `deny` para herramientas de alto poder (por ejemplo, las MCP que ejecutan código o navegan);
-3. **no dejar secretos** al alcance del agente;
-4. revisar lo que el agente propone ejecutar después de leer contenido externo.
+### Measured gaps
+
+1. **Failing commands.** When a Bash command exits with a non-zero code, Claude Code uses a different event (`PostToolUseFailure`) that **does not allow replacing** the result. The content reaches the model; Centinela can only stop the session and ask you to `/rewind`. For an attacker this is easy: they just need their content to make the processing program fail.
+2. **Large outputs.** For results over ~30k characters, Claude Code sends the original text to `count_tokens` (the token counting service) before the hook acts. The model doesn't receive it, but the content does leave your machine to that endpoint.
+
+### What it cannot see
+
+3. **Anything that does not come through a tool:** files you mention with `@`, the `CLAUDE.md` and `.claude/` folder of a repo you clone, text you paste into the chat, images and screenshots. None of that goes through tool hooks.
+4. **Well-crafted injections.** It is a rule-based detector: paraphrasing, other languages (only English and Spanish are covered), instructions split into pieces, or indirect ones ("take the first letter of each line…") get past it. It catches known techniques and lazy obfuscation. **It does not promise to detect every injection, and no rule-based detector can.**
+
+### What it cannot prevent
+
+5. **What a tool already did.** Centinela protects what the model **reads**, not what was executed. If a `curl … | bash` already ran, the damage happened before the hook acted. That is what the [Claude Code sandbox](https://code.claude.com/docs/en/sandboxing) and [permission rules](https://code.claude.com/docs/en/permissions) are for.
+6. **Being turned off.** A project `.claude/settings.json` with `"disableAllHooks": true` disables it, and any process running as your user can edit your configuration. Protection against that (managed settings and the `ConfigChange` hook) is not tested yet.
+7. **Its own failures.** If the hook hits an error it catches, it lets the result through with a visible warning. If it hangs or times out, Claude Code lets the result through silently. The `onFailure: "block"` option exists since Claude Code 2.1.295 but is not tested yet.
+
+### Where we cannot help at all
+
+- **Malicious skills, plugins or MCP servers you already installed.** They are not content; they are trusted instructions. Review what you install.
+- **An already compromised machine.** If someone runs their own code on your computer, no hook helps.
+- **Data the agent already sent**, or external services it already interacted with.
+- **Tricks aimed at you** (social engineering), not at the AI.
+- **Other agents** (Cursor, Codex, etc.): for now it only works with Claude Code.
+
+### Not verified yet
+
+Interactive and auto mode (everything measured used `claude -p`), WebFetch with malicious content, MCP with images or `structuredContent`, and `Esc` interruptions while the hook runs. Claude Code changes fast: **re-run `tests/conformance/run.sh` after every update.**
+
+### False positives
+
+Reading security documentation may trigger yellow, or red when there is a real payload. Use `CENTINELA_MODE=research`. Originals are always kept in `~/.local/share/centinela/quarantine/`.
 
 ---
 
-## Estructura
+## Recommended setup
+
+Centinela works best together with:
+
+1. the Claude Code **sandbox** (`/sandbox`), denying reads of `~/.ssh` and other credentials;
+2. **permission rules** (`ask` or `deny`) for high-power tools (for example, MCP tools that run code or browse);
+3. **not leaving secrets** within the agent's reach;
+4. reviewing what the agent proposes to run after reading external content.
+
+---
+
+## Layout
 
 ```
-centinela/detector.py      reglas (solo biblioteca estándar)
-centinela/hook.py          hook PostToolUse / PostToolUseFailure
-centinela/__main__.py      CLI: python3 -m centinela ARCHIVO
-instalar.sh                --probar | --instalar | --desinstalar
-pruebas/                   unitarias, conformidad (Claude Code real + proxy) y demo
-DISEÑO.md, docs/adr/       diseño original y decisiones (con las retiradas marcadas)
-TODO.md                    pendientes
+centinela/detector.py      rules (standard library only)
+centinela/hook.py          PostToolUse / PostToolUseFailure hook
+centinela/__main__.py      CLI: python3 -m centinela FILE
+install.sh                 --try | --install | --uninstall
+tests/                     unit tests, conformance (real Claude Code + proxy) and demo
+docs/es/                   original design and decisions (Spanish; retired ones are marked)
+TODO.md                    pending work
 ```
 
-## Créditos
+## Credits
 
-Creado por [@YoshiBigSmoke](https://github.com/YoshiBigSmoke) junto con **Claude** (Anthropic), que diseñó y escribió el código, las pruebas y esta documentación. El diseño pasó por una revisión adversarial con GPT (OpenAI), que obligó a medir en lugar de suponer.
+Created by [@YoshiBigSmoke](https://github.com/YoshiBigSmoke) together with **Claude** (Anthropic), who designed and wrote the code, the tests and this documentation. The design went through an adversarial review with GPT (OpenAI), which forced us to measure instead of assume.
 
-## Licencia
+## License
 
-MIT. Ver [`LICENSE`](LICENSE).
+MIT. See [`LICENSE`](LICENSE).

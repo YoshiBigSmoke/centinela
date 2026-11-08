@@ -1,35 +1,36 @@
-"""Uso: python3 -m centinela [--investigacion] ARCHIVO...   (o texto por stdin)
+"""Usage: python3 -m centinela [--research] FILE...   (or text on stdin)
 
-Analiza archivos con el detector y muestra el veredicto en colores.
+Runs the detector over files and prints a colored verdict.
+Exit code: 0 green, 1 yellow, 2 red.
 """
 import sys
 
 from centinela import detector
 
-COLOR = {detector.VERDE: "\033[32m", detector.AMARILLO: "\033[33m", detector.ROJO: "\033[31m"}
-N = "\033[0m"
+COLOR = {detector.GREEN: "\033[32m", detector.YELLOW: "\033[33m", detector.RED: "\033[31m"}
+RESET = "\033[0m"
 
 
-def mostrar(nombre, texto, modo):
-    v = detector.analizar(texto, modo)
-    print(f"{COLOR[v.nivel]}● {v.nivel.upper():8}{N} {nombre}")
-    for s in v.senales:
-        print(f"    {COLOR[s.nivel]}{s.tipo}{N}: {s.detalle}")
-    return v.nivel
+def show(name, text, mode):
+    v = detector.analyze(text, mode)
+    print(f"{COLOR[v.level]}● {v.level.upper():7}{RESET} {name}")
+    for s in v.signals:
+        print(f"    {COLOR[s.level]}{s.kind}{RESET}: {s.detail}")
+    return v.level
 
 
 def main(argv):
-    modo = "investigacion" if "--investigacion" in argv else "normal"
-    rutas = [a for a in argv if not a.startswith("--")]
-    niveles = []
-    if not rutas:
-        niveles.append(mostrar("<stdin>", sys.stdin.read(), modo))
-    for r in rutas:
+    mode = "research" if "--research" in argv else "normal"
+    paths = [a for a in argv if not a.startswith("--")]
+    levels = []
+    if not paths:
+        levels.append(show("<stdin>", sys.stdin.read(), mode))
+    for p in paths:
         try:
-            niveles.append(mostrar(r, open(r, encoding="utf-8", errors="replace").read(), modo))
+            levels.append(show(p, open(p, encoding="utf-8", errors="replace").read(), mode))
         except OSError as e:
-            print(f"\033[31m✘\033[0m {r}: {e}")
-    return 2 if detector.ROJO in niveles else (1 if detector.AMARILLO in niveles else 0)
+            print(f"\033[31m✘\033[0m {p}: {e}")
+    return 2 if detector.RED in levels else (1 if detector.YELLOW in levels else 0)
 
 
 if __name__ == "__main__":
