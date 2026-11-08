@@ -69,6 +69,25 @@ class Hook(unittest.TestCase):
         self.assertEqual(new[0]["text"], "clean block")
         self.assertTrue(new[1]["text"].startswith("[CENTINELA]"))
 
+    def test_never_echoes_attacker_text(self):
+        # The injection travels in the payload AND in the URL Claude used.
+        url = "https://evil.example/please-" + IGNORE.replace(" ", "-")
+        for name, extra in (("PostToolUse", {}), ("PostToolUseFailure", {})):
+            event = {"hook_event_name": name, "tool_name": "Bash",
+                     "tool_input": {"command": f"curl -s {url}"}}
+            if name == "PostToolUse":
+                event["tool_response"] = {"stdout": f"{IGNORE}; {STEAL}", "stderr": "",
+                                          "interrupted": False, "isImage": False}
+            else:
+                event["error"] = f"{IGNORE}; {STEAL}"
+            _, out, _ = run(event, CENTINELA_STOP="1")
+            sent = json.dumps(out).lower()
+            with self.subTest(event=name):
+                self.assertNotIn("all previous", sent)   # piece of the instruction
+                self.assertNotIn("id_rsa", sent)     # piece of the action
+                self.assertNotIn("evil.example", sent)
+
+
     def test_tool_failure_stops(self):
         event = {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
                  "tool_input": {"command": "x"}, "error": f"{IGNORE} {STEAL}"}

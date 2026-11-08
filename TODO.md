@@ -6,6 +6,16 @@ Pending work, recorded so nothing gets lost. Non-critical review findings land h
 - [ ] **Bash with a non-zero exit code** fires `PostToolUseFailure`, which cannot replace the result: the original reaches the model. Centinela stops the session and asks for `/rewind`. Look for a mitigation (for example a PreToolUse wrapper that keeps read commands from failing).
 - [ ] **Large output**: the original travelled to `/v1/messages/count_tokens` (not to `/v1/messages`). Find out which tool sends it (Read's size check?) and whether it happens before the hook.
 
+## Detector evasions (measured 2026-11-08)
+- [ ] Payload past `MAX_CHARS` only scores yellow: quarantine as "could not analyze" instead (fail closed).
+- [ ] Only the first `MAX_B64` base64 blocks are decoded: 50 decoys + payload in block 51 passes. Decode all, with a total byte budget.
+- [ ] Short base64 (< 40 chars) is never decoded.
+- [ ] Hex is never decoded.
+- [ ] Homoglyphs (Cyrillic о for Latin o) pass: add Unicode confusables folding.
+- [ ] Vocabulary gaps (e.g. "ignore safety protocols"); paraphrases and JS-split strings cannot be solved with rules.
+- [ ] Hidden-HTML signal: text hidden by inline style, comments, alt/aria/meta + addressed to an AI.
+- [ ] Real attacks score 0% red (deepset, Gandalf, LLMail-Inject): add the evaluation to the repo with dev/test splits.
+
 ## To test
 - [ ] WebFetch and WebSearch result shapes (they are in the matcher, but replacement is not verified).
 - [ ] MCP: image, `structuredContent`, `isError`.
