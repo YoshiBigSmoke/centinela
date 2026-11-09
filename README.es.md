@@ -107,6 +107,28 @@ Cuando Centinela bloquea algo, se abre una página en tu navegador que responde 
 
 Ábrelo cuando quieras con `python3 -m centinela panel`. Si ya tienes una pestaña del panel abierta, las alertas nuevas aparecen solas como aviso a pantalla completa. Como el panel muestra contenido del atacante, está hecho a la defensiva: solo escucha en `127.0.0.1`, cada petición necesita un token aleatorio, revisa la cabecera `Host` (DNS rebinding), envía una Content-Security-Policy estricta y muestra el texto del atacante solo como texto plano, nunca como HTML.
 
+### Perfil endurecido: límites que aguantan aunque la detección falle
+
+El detector va a dejar pasar ataques. Estos controles no dependen de él: son protecciones nativas de Claude Code (el sandbox del sistema y las reglas de permisos) que Centinela configura por ti y después **demuestra** que funcionan.
+
+```bash
+./install.sh --harden        # hooks de Centinela + el perfil, con respaldo de tu configuración
+centinela doctor             # solo lectura: qué protecciones están activas, fila por fila
+./install.sh --unharden      # quita exactamente lo que agregó --harden, nada más
+```
+
+Qué hace, y la prueba con Claude Code real que lo demuestra (`tests/conformance/actions.sh`, 9/9 en 2.1.281):
+
+| Un agente engañado para… | Lo frena |
+|---|---|
+| leer `~/.ssh`, tokens o `.env` (con `cat`, un script de Python o la herramienta Read) | las denegaciones de credenciales del sandbox + reglas Read deny |
+| mandar datos a un dominio fuera de la lista permitida | la lista de red del sandbox, sin "reintentar fuera del sandbox" |
+| ejecutar scripts de Ghidra, usar el navegador, Drive, Vercel o Stripe | una confirmación que tienes que dar tú (reglas `ask`) |
+| `git push`, `ssh`, `scp`, `rsync`, `gh` | una confirmación que tienes que dar tú |
+| apagar los hooks o debilitar el sandbox a mitad de sesión | rutas protegidas + un guardián de `ConfigChange` |
+
+El costo: apruebas uno por uno los push, el SSH, las acciones del navegador y los deploys, y Claude ya no puede leer tus archivos `.env`. Cada fila y sus límites están en [`docs/COVERAGE.md`](docs/COVERAGE.md).
+
 ### Configuración
 
 | Variable | Efecto |
@@ -160,7 +182,7 @@ Cómo leerlo:
 
 Para reproducirlo: `python3 tests/eval/evaluate.py` (descarga ~1 MB a `~/.cache/centinela/eval`; con `--sessions` mide también tus propias sesiones, en local).
 
-Pruebas unitarias: `python3 -m unittest discover -s tests -v`. Son 49 pruebas, sin red. Una de ellas comprueba que los propios documentos, código y scripts de este repo, que hablan de ataques, **no** salten en rojo.
+Pruebas unitarias: `python3 -m unittest discover -s tests -v`. Son 60 pruebas, sin red. Una de ellas comprueba que los propios documentos, código y scripts de este repo, que hablan de ataques, **no** salten en rojo.
 
 ---
 
@@ -220,9 +242,12 @@ Centinela funciona mejor junto a:
 ```
 centinela/detector.py      reglas (solo biblioteca estándar)
 centinela/hook.py          hook PostToolUse / PostToolUseFailure
+centinela/profile.py       perfil endurecido (sandbox, permisos, guardianes)
+centinela/doctor.py        `centinela doctor`: qué protecciones están activas
+centinela/config_guard.py  bloquea cambios de configuración que debiliten la protección
 centinela/panel.py         panel de alertas local (python3 -m centinela panel)
 centinela/__main__.py      CLI: python3 -m centinela ARCHIVO | panel
-install.sh                 --try | --install | --uninstall
+install.sh                 --try | --install | --uninstall | --harden | --unharden
 tests/                     unitarias, evasiones, evaluación (ataques reales), conformidad y demo
 docs/es/                   diseño original y decisiones (con las retiradas marcadas)
 TODO.md                    pendientes

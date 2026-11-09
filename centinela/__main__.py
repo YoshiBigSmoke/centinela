@@ -1,6 +1,10 @@
 """Usage:
   python3 -m centinela [--research] FILE...   scan files (or text on stdin)
   python3 -m centinela panel [--no-browser]   open the alert panel
+  python3 -m centinela doctor                 check which protections are active (read-only)
+  python3 -m centinela harden [SETTINGS]      apply the hardened profile (default ~/.claude/settings.json)
+  python3 -m centinela unharden [SETTINGS]    undo exactly what harden added
+  python3 -m centinela managed                print managed settings with Centinela's hooks
 
 Scanning prints a colored verdict. Exit code: 0 green, 1 yellow, 2 red.
 """
@@ -24,6 +28,22 @@ def main(argv):
     if argv[:1] == ["panel"]:
         from centinela import panel
         panel.serve(open_browser="--no-browser" not in argv)
+        return 0
+    if argv[:1] == ["doctor"]:
+        from centinela import doctor
+        return doctor.main()
+    if argv[:1] in (["harden"], ["unharden"]):
+        from pathlib import Path
+        from centinela import profile
+        target = argv[1] if len(argv) > 1 else str(Path.home() / ".claude/settings.json")
+        n = (profile.harden if argv[0] == "harden" else profile.unharden)(target)
+        print(f"{argv[0]}: {n} change(s) in {target}")
+        return 0
+    if argv[:1] == ["managed"]:
+        # Managed settings: only Centinela's hooks, so no user or project setting can turn them off.
+        import json
+        from centinela import profile
+        print(json.dumps({"hooks": profile.build()["hooks"]}, indent=2))
         return 0
     mode = "research" if "--research" in argv else "normal"
     paths = [a for a in argv if not a.startswith("--")]

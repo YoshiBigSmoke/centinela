@@ -108,6 +108,28 @@ When Centinela blocks something, a page opens in your browser and answers three 
 
 Open it any time with `python3 -m centinela panel`. If a panel tab is already open, new alerts show up on their own as a full-screen notice. The panel shows attacker content, so it is built defensively: it only listens on `127.0.0.1`, every request needs a random token, it checks the `Host` header (DNS rebinding), sends a strict Content-Security-Policy, and renders attacker text only as plain text, never as HTML.
 
+### Hardened profile: limits that hold even when detection fails
+
+The detector will miss attacks. These controls do not depend on it: they are native Claude Code protections (the OS sandbox and permission rules) that Centinela configures for you and then **proves** are working.
+
+```bash
+./install.sh --harden        # Centinela's hooks + the profile, with a backup of your settings
+centinela doctor             # read-only: which protections are active, row by row
+./install.sh --unharden      # remove exactly what --harden added, nothing else
+```
+
+What it does, and the real-Claude-Code test that proves it (`tests/conformance/actions.sh`, 9/9 on 2.1.281):
+
+| An agent tricked into… | Is stopped by |
+|---|---|
+| reading `~/.ssh`, tokens or `.env` (with `cat`, a Python script or the Read tool) | sandbox credential denies + Read deny rules |
+| sending data to a domain that is not on the allowlist | sandbox network allowlist, with no "retry outside the sandbox" |
+| running Ghidra scripts, using the browser, Drive, Vercel or Stripe | a confirmation you must give (`ask` rules) |
+| `git push`, `ssh`, `scp`, `rsync`, `gh` | a confirmation you must give |
+| turning hooks off or weakening the sandbox mid-session | protected paths + a `ConfigChange` guard |
+
+The trade-off: you approve pushes, SSH, browser actions and deploys one by one, and Claude can no longer read your `.env` files. See [`docs/COVERAGE.md`](docs/COVERAGE.md) for every row and its limits.
+
 ### Configuration
 
 | Variable | Effect |
@@ -161,7 +183,7 @@ How to read it:
 
 Reproduce: `python3 tests/eval/evaluate.py` (downloads about 1 MB to `~/.cache/centinela/eval`; add `--sessions` to also measure your own past sessions, locally).
 
-Unit tests: `python3 -m unittest discover -s tests -v` (49 tests, no network). One of them checks that this repository's own docs, code and scripts, which talk about attacks, **are not** flagged red.
+Unit tests: `python3 -m unittest discover -s tests -v` (60 tests, no network). One of them checks that this repository's own docs, code and scripts, which talk about attacks, **are not** flagged red.
 
 ---
 
@@ -221,9 +243,12 @@ Centinela works best together with:
 ```
 centinela/detector.py      rules (standard library only)
 centinela/hook.py          PostToolUse / PostToolUseFailure hook
+centinela/profile.py       hardened profile (sandbox, permissions, guards)
+centinela/doctor.py        `centinela doctor`: which protections are active
+centinela/config_guard.py  blocks mid-session settings changes that weaken protection
 centinela/panel.py         local alert panel (python3 -m centinela panel)
 centinela/__main__.py      CLI: python3 -m centinela FILE | panel
-install.sh                 --try | --install | --uninstall
+install.sh                 --try | --install | --uninstall | --harden | --unharden
 tests/                     unit tests, evasions, eval (real attacks), conformance and demo
 docs/es/                   original design and decisions (Spanish; retired ones are marked)
 TODO.md                    pending work

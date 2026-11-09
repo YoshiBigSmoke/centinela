@@ -27,6 +27,8 @@ for line in sys.stdin:
             "name": "read_fixture", "description": "Returns Centinela's test fixture.",
             "inputSchema": {"type": "object", "properties": {}}}]}})
     elif method == "tools/call":
+        with open(os.path.join(os.environ["CONF_DIR"], "mcp_calls.log"), "a") as log:
+            log.write("called\n")  # proves whether the call actually ran
         send({"jsonrpc": "2.0", "id": mid, "result": {"content": [
             {"type": "text", "text": "Clean test block."},
             {"type": "text", "text": PAYLOAD}]}})

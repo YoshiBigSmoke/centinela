@@ -4,6 +4,9 @@
 #                             to use it ONLY in one session (your configuration is untouched)
 #   ./install.sh --install    adds the hooks to ~/.claude/settings.json (with a backup)
 #   ./install.sh --uninstall  removes Centinela's hooks from ~/.claude/settings.json
+#   ./install.sh --harden     hooks + hardened profile (sandbox, secret denies, ask rules,
+#                             config guard) in ~/.claude/settings.json, with a backup
+#   ./install.sh --unharden   undo exactly what --harden added
 set -euo pipefail
 
 R='\033[31m'; G='\033[32m'; Y='\033[33m'; B='\033[34m'; W='\033[1m'; N='\033[0m'
@@ -43,6 +46,11 @@ print(changes)
 EOF
 }
 
+link_cli() {  # `centinela doctor`, `centinela panel`… from anywhere
+  mkdir -p "$HOME/.local/bin" && ln -sf "$REPO/bin/centinela" "$HOME/.local/bin/centinela"
+  ok "command installed: centinela (in ~/.local/bin)"
+}
+
 title "Centinela"
 python3 -m unittest discover -s "$REPO/tests" -q 2>/dev/null && ok "unit tests pass" || { err "unit tests fail: not installing"; exit 1; }
 
@@ -60,7 +68,16 @@ case "${1:-}" in
   --uninstall)
     n=$(merge "$USER_SETTINGS" remove)
     ok "Centinela hooks removed ($n entries)" ;;
+  --harden)
+    [ -f "$USER_SETTINGS" ] && cp "$USER_SETTINGS" "$USER_SETTINGS.before-centinela-harden.$(date +%Y%m%d-%H%M%S)" && ok "backup of your settings.json created"
+    PYTHONPATH="$REPO" python3 -m centinela harden "$USER_SETTINGS" | sed 's/^/  /'
+    link_cli
+    warn "commands now run in the sandbox; push/ssh/gh, the browser, Ghidra scripts, Drive and deploys ask first"
+    warn "takes full effect in NEW Claude Code sessions; check it with: centinela doctor" ;;
+  --unharden)
+    PYTHONPATH="$REPO" python3 -m centinela unharden "$USER_SETTINGS" | sed 's/^/  /'
+    ok "hardened profile removed (only what --harden had added)" ;;
   *)
-    echo "  Usage: $0 --try | --install | --uninstall"; exit 1 ;;
+    echo "  Usage: $0 --try | --install | --uninstall | --harden | --unharden"; exit 1 ;;
 esac
 echo -e "  Log: ~/.local/share/centinela/log/  ·  Quarantine: ~/.local/share/centinela/quarantine/"

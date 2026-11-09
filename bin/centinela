@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Run Centinela from anywhere: centinela doctor | panel | harden | unharden | managed | FILE...
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m centinela "$@"

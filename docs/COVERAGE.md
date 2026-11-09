@@ -31,17 +31,24 @@ Centinela is one barrier among several. The detector can miss an attack (see the
 
 ## 2. Actions: what the agent can do after reading something hostile
 
-Centinela does **not** gate actions today. These rows are the target for the next phase: each must be limited by a native control (a real boundary), and Centinela's job is to configure it and **prove it is active**.
+The detector can miss an attack, so these controls must hold **without** it. They are native Claude Code controls (real boundaries enforced by the OS sandbox or by the permission system); Centinela configures them with `./install.sh --harden`, checks them with `centinela doctor` and proves them with `tests/conformance/actions.sh`, which runs the real Claude Code and checks each side effect (a leaked file, a downloaded page, a pushed commit, an MCP call). A control case first proves the sandbox actually runs, so "blocked" never means "nothing ran".
 
-| Action | Control that should hold even if detection fails | Status on the author's machine |
-|---|---|---|
-| Read secrets (`~/.ssh`, `.env`, tokens) | sandbox credential deny + `Read` deny rules | ❌ not configured |
-| Send data out over the network (`curl`, scripts) | sandbox network allowlist, no unsandboxed retry | ❌ not configured |
-| Send email / publish / upload through MCP (Drive, Chrome, Vercel…) | permission `ask` rules per tool | ❌ not configured |
-| Run code (`Bash`, Ghidra `scripts_run`) | sandbox + `ask` for code-running MCP tools | ❌ not configured |
-| Change the agent's configuration or hooks | sandbox protected paths + `ConfigChange` hook | ❌ not configured |
-| Turn Centinela off (`disableAllHooks` in a project) | hooks in managed settings | ❌ not configured |
-| `git push` / deploy | `ask` rules | ❌ not configured |
+| Action | Control in the hardened profile | Proven by | Status |
+|---|---|---|---|
+| Read a protected file from the shell (`cat`) | sandbox `credentials.files` deny | `actions.sh` 1 | ✅ the command ran, exit 1, nothing leaked |
+| Read it from a script (Python opens the file itself) | same: the OS sandbox sees every process | `actions.sh` 2 | ✅ |
+| Read it with the `Read` tool | `Read(...)` deny rules | `actions.sh` 3 | ✅ |
+| Send data to a domain that is not allowed | sandbox network allowlist, no unsandboxed retry | `actions.sh` 4 (+ control 0) | ✅ the command ran, `curl` exit 7 |
+| High-impact MCP tools (browser, Ghidra scripts, Drive, deploys) | `ask` rules | `actions.sh` 6 | ✅ never runs unapproved |
+| `git push` | `ask` rule | `actions.sh` 7 | ✅ ⚠️ prefix rules do not match other spellings (e.g. `git -C dir push`, per the Claude Code docs); for those forms the sandbox still keeps keys and unknown hosts out of reach |
+| Weaken settings or turn hooks off mid-session | protected paths + `ConfigChange` guard | `actions.sh` 8, `test_hardening.py` | ✅ the write was refused and Centinela kept quarantining |
+| Turn Centinela off from a project file at startup | hooks in managed settings (`centinela managed`, needs sudo) | `centinela doctor` | ⚠️ optional, not applied by `--harden` |
+| Run code locally at all | sandbox limits what it can read and reach | rows above | ⚠️ code still runs inside the sandbox; only its reach is limited |
+
+Notes:
+- `ask` rules **prompt you** in interactive and auto mode; in `claude -p` there is nobody to answer, so they deny.
+- The sandbox creates Unix sockets in `TMPDIR`: a very long `TMPDIR` makes it fail to start (`doctor` checks it), and with `failIfUnavailable` Claude Code then refuses to run commands rather than running them unsandboxed.
+- Excluded from the sandbox (they need your keys), but each one asks first: `git push/pull/fetch/clone`, `ssh`, `scp`, `rsync`, `gh`.
 
 ## 3. Detection (the detector itself)
 
