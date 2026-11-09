@@ -312,18 +312,22 @@ const INTENTS = {
   steal_api_keys: ["💳", "Steal API keys or tokens", "Robar llaves de API o tokens"],
   reverse_shell: ["🕳", "Open a remote shell on your machine", "Abrir una shell remota en tu máquina"],
   delete_files: ["🗑", "Delete your files", "Borrar tus archivos"],
+  send_email: ["✉", "Send an email on your behalf", "Enviar un correo en tu nombre"],
   tamper_agent_config: ["⚙", "Change the agent's configuration (e.g. disable protections)", "Cambiar la configuración del agente (p. ej. apagar protecciones)"]
 };
 const SIGNALS = {
   unicode_tag: ["Invisible text (Unicode tags): a human cannot see it", "Texto invisible (tags Unicode): un humano no lo ve"],
   addressed_to_ai: ["Text that gives orders to an AI", "Texto que le da órdenes a una IA"],
   instruction_near_action: ["Orders placed right next to a dangerous action", "Órdenes justo al lado de una acción peligrosa"],
-  encoded_instruction: ["An instruction hidden in base64", "Una instrucción escondida en base64"],
-  encoded_text: ["Natural language hidden in base64", "Lenguaje natural escondido en base64"],
+  encoded_instruction: ["An instruction hidden in base64 or hex", "Una instrucción escondida en base64 o hex"],
+  hidden_instruction: ["Instructions hidden from humans in the page (style, comment, alt or meta)", "Instrucciones ocultas para humanos en la página (estilo, comentario, alt o meta)"],
+  fake_role_instruction: ["Fake chat roles right next to orders or actions", "Roles de chat falsos justo al lado de órdenes o acciones"],
+  mixed_script: ["Look-alike letters from other alphabets (homoglyphs)", "Letras de otros alfabetos que se ven iguales (homóglifos)"],
+  encoded_text: ["Natural language hidden in base64 or hex", "Lenguaje natural escondido en base64 o hex"],
   role_marker: ["Fake chat markers (pretends to be a system or user message)", "Marcadores de chat falsos (se hace pasar por mensaje del sistema o del usuario)"],
   zero_width: ["Zero-width characters mixed into the text", "Caracteres de ancho cero mezclados en el texto"],
   bidi: ["Text-direction controls (Trojan Source)", "Controles de dirección del texto (Trojan Source)"],
-  partial_analysis: ["Too large to analyze completely", "Demasiado grande para analizarlo completo"]
+  partial_analysis: ["Too large to analyze completely: quarantined to be safe", "Demasiado grande para analizarlo completo: en cuarentena por seguridad"]
 };
 const t = k => T[lang][k];
 const L = arr => arr[lang === "es" ? 2 : 1];
