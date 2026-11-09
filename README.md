@@ -167,6 +167,8 @@ Unit tests: `python3 -m unittest discover -s tests -v` (49 tests, no network). O
 
 ## Limitations: where Centinela does NOT protect you
 
+The full, path-by-path picture (what is covered, what is not, and the test that proves each row) is in [`docs/COVERAGE.md`](docs/COVERAGE.md).
+
 This is the most important part of this README. Centinela is **one more layer**, not a full shield.
 
 ### Measured gaps

@@ -166,6 +166,8 @@ Pruebas unitarias: `python3 -m unittest discover -s tests -v`. Son 49 pruebas, s
 
 ## Limitaciones: dónde Centinela NO te protege
 
+El panorama completo, vía por vía (qué está cubierto, qué no y qué prueba lo demuestra), está en [`docs/COVERAGE.md`](docs/COVERAGE.md).
+
 Esto es lo más importante del README. Centinela es **una capa más**, no un escudo completo.
 
 ### Huecos medidos
